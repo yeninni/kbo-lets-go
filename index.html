@@ -1033,13 +1033,14 @@ function buildFieldChars(){
   g.charHalf=g.half;
   var defTeam=g.half==='top'?'us':'opp';
   var batTeam=g.half==='top'?'opp':'us';
-  var batter=currentBatter();
+  var batter=currentBatter(), arm=currentArm();
+  g.charBat=batter&&batter.id; g.charArm=arm&&arm.id;
   var h='';
   for(var i=0;i<FIELD_SLOTS.length;i++){
     var s=FIELD_SLOTS[i];
     h+=fieldChar('field',defTeam,s[0],s[1],s[2],s[3],'ch-field',i%2?'bob2':'bob',s[0]);
   }
-  h+=fieldChar('pitcher',defTeam,'arm'+S.gameNo+'x',150,154,2.4,'ch-arm','bob2','P');
+  h+=fieldChar('pitcher',defTeam,'arm'+(arm?arm.id:S.gameNo),150,154,2.4,'ch-arm','bob2','P');
   h+=fieldChar('catcher',defTeam,'cat'+g.no,150,256,1.85,'ch-cat','','C');
   h+=fieldChar('batter',batTeam,batter.id,178,240,2.5,'ch-bat','','bat');
   $('fieldChars').innerHTML=h;
@@ -1083,20 +1084,22 @@ function tween(ms, fn){
   return new Promise(function(res){
     var d=REDUCED?0:ms/speed;
     if(d<=16){ fn(1); res(); return; }
-    var t0=null, done=false;
+    var t0=null, last=null, done=false;
     function finish(){ if(done) return; done=true; fn(1); res(); }
     function step(now){
       if(done) return;
-      if(t0===null) t0=now;
+      if(t0===null){ t0=now; last=now; }
+      if(paused) t0+=now-last;
+      last=now;
       var t=Math.min(1,(now-t0)/d);
       fn(t);
       if(t<1) requestAnimationFrame(step); else finish();
     }
     requestAnimationFrame(step);
-    setTimeout(finish, d+250);
+    (function guard(){ if(done) return; if(document.hidden && !paused) finish(); else setTimeout(guard,400); })();
   });
 }
-function sleepFx(ms){ return new Promise(function(r){ setTimeout(r, REDUCED?0:ms/speed); }); }
+function sleepFx(ms){ return REDUCED?Promise.resolve():wait(ms); }
 function lerp(a,b,t){ return a+(b-a)*t; }
 function ease(t){ return t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2; }
 function dist(a,b){ var dx=a[0]-b[0], dy=a[1]-b[1]; return Math.sqrt(dx*dx+dy*dy); }
@@ -1209,6 +1212,12 @@ function segFor(sp){ return clamp(470-(sp||70)*2.1, 250, 380); }
 async function animatePlay(res, before, info, batter, tactic){
   var g=S.game;
   if(!g || !$('fxLayer')) return;
+  g.animating=true;
+  try{ await playAnim(res, before, info, batter, tactic); }
+  finally{ g.animating=false; }
+}
+async function playAnim(res, before, info, batter, tactic){
+  var g=S.game;
   fxClear();
   var type=res.type;
   var batTeam=g.half==='top'?'opp':'us';
@@ -1365,6 +1374,12 @@ async function animatePlay(res, before, info, batter, tactic){
 async function animateSteal(r, safe){
   var g=S.game;
   if(!g || !$('fxLayer')) return;
+  g.animating=true;
+  try{ await stealAnim(r, safe); }
+  finally{ g.animating=false; }
+}
+async function stealAnim(r, safe){
+  var g=S.game;
   fxClear();
   var rn=$('rn1'); if(rn) rn.classList.remove('on');
   var team=g.half==='top'?'opp':'us';
@@ -1646,10 +1661,13 @@ function renderSituation(){
   for(var i=0;i<3;i++) outs+='<span class="out-dot '+(i<g.outs?'on':'')+'"></span>';
   $('outsDots').innerHTML=outs;
 
-  if(g.charHalf!==g.half) buildFieldChars();
-  for(var b=1;b<=3;b++){
-    var el=$('rn'+b);
-    if(el) el.classList.toggle('on',!!g.bases[b-1]);
+  if(!g.animating){
+    var cb=currentBatter(), ca=currentArm();
+    if(g.charHalf!==g.half || g.charBat!==(cb&&cb.id) || g.charArm!==(ca&&ca.id)) buildFieldChars();
+    for(var b=1;b<=3;b++){
+      var el=$('rn'+b);
+      if(el) el.classList.toggle('on',!!g.bases[b-1]);
+    }
   }
 
   var ob='';
@@ -2179,14 +2197,13 @@ async function resolveBatter(){
   var before=g.bases.slice();
   var t0=Date.now();
   var info=applyOutcome(batter,arm,res,tactic);
+  if(battingUs) g.usIdx=(g.usIdx+1)%9;
+  else g.oppIdx=(g.oppIdx+1)%9;
   await animatePlay(res,before,info,batter,tactic);
 
   addLog(info.text, info.cls, battingUs?'us':'opp');
   if(info.scoreLine) addLog(info.scoreLine,'score',battingUs?'us':'opp');
   setFlash(info.flash, info.cls);
-
-  if(battingUs) g.usIdx=(g.usIdx+1)%9;
-  else g.oppIdx=(g.oppIdx+1)%9;
 
   drainArm(arm, g.half==='top');
 
